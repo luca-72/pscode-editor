@@ -1,0 +1,48 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-qt6-base
+
+      - name: Build and package
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target notepad1
+          cpack --config build/CPackConfig.cmake
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pseudocod-editor-windows-x86_64
+          path: pseudocod-editor-*-windows-x86_64.zip
+          if-no-files-found: error
+
+      - name: Attach ZIP to GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = Get-ChildItem "pseudocod-editor-*-windows-x86_64.zip" | Select-Object -First 1
+          gh release create "$env:GITHUB_REF_NAME" $archive.FullName --title "$env:GITHUB_REF_NAME" --generate-notes
