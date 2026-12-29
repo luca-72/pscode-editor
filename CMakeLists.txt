@@ -38,6 +38,18 @@ install(TARGETS pseudocode_interpreter
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
+
+if(MINGW)
+    get_filename_component(MINGW_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    install(FILES
+        "${MINGW_RUNTIME_DIR}/libgcc_s_seh-1.dll"
+        "${MINGW_RUNTIME_DIR}/libstdc++-6.dll"
+        "${MINGW_RUNTIME_DIR}/libwinpthread-1.dll"
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+endif()
+
+
 if(WIN32)
     install(FILES packaging/README-windows.md DESTINATION .)
 else()
