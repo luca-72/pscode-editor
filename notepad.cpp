@@ -5,11 +5,14 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QDir>
+#include <QDialog>
 #include <QFontDatabase>
 #include <QAbstractItemView>
+#include <QAction>
 #include <QCompleter>
 #include <QKeyEvent>
 #include <QMessageBox>
+#include <QMenu>
 #include <QCoreApplication>
 #include <QCloseEvent>
 #include <QPainter>
@@ -22,8 +25,61 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextEdit>
+#include <array>
 
 namespace {
+
+struct ColorTheme {
+    const char *name;
+    const char *window;
+    const char *text;
+    const char *surface;
+    const char *editor;
+    const char *border;
+    const char *selection;
+    const char *tab;
+    const char *muted;
+    const char *hover;
+    const char *keyword;
+    const char *number;
+    const char *comment;
+    const char *gutter;
+    const char *gutterText;
+    const char *match;
+    const char *matchText;
+};
+
+const std::array<ColorTheme, 7> colorThemes{{
+    {"kosaraju", "#f2f4f7", "#202a36", "#e4e9ef", "#ffffff", "#c5ced8",
+     "#c9def5", "#e8edf2", "#657384", "#d5dee7", "#7048a8", "#9a5a00",
+     "#71808c", "#edf1f5", "#697888", "#b8d5f1", "#172b40"},
+    {"dijkstra", "#20252b", "#e6edf3", "#303943", "#15191e", "#39434e",
+     "#345d86", "#252c33", "#9da7b3", "#3b4652", "#c4a7e7", "#e5b567",
+     "#84909b", "#1b2026", "#7f8a96", "#34435a", "#ffffff"},
+    {"rmq", "#171b2b", "#e4e8ff", "#252b40", "#101421", "#343b56",
+     "#374c78", "#20263a", "#a0a9c8", "#343d59", "#b7a5ff", "#ffc777",
+     "#8792b5", "#141827", "#7782a5", "#394d78", "#ffffff"},
+    {"aint", "#241f1b", "#e9e1d8", "#332a24", "#1b1714", "#514338",
+     "#67503d", "#2c241f", "#b6a89a", "#42362c", "#d6a679", "#e7c991",
+     "#8f8275", "#211b17", "#9c8d7e", "#594330", "#f4e9dc"},
+    {"aib", "#30252b", "#f2e7e8", "#49363e", "#21191e", "#654b55",
+     "#714653", "#3a2c33", "#c0aab2", "#5a414a", "#f0a6b8", "#f5c27a",
+     "#b3919e", "#251c21", "#a68b96", "#754a5c", "#ffffff"},
+    {"dsu", "#211b35", "#f0e9ff", "#382b52", "#171126",
+     "#55416f", "#704ab0", "#2c2241", "#b6a8d0", "#493665", "#e5a5ff",
+     "#ffd479", "#a993bf", "#1d162d", "#9b88b8", "#7042a8", "#ffffff"},
+    {"kruskal", "#142a30", "#defbff", "#20404a", "#0d2026", "#32606a",
+     "#176779", "#19363e", "#91b9c1", "#2b5660", "#75e7d2", "#ffc875",
+     "#78a8b1", "#10262c", "#7198a0", "#17677a", "#ffffff"},
+}};
+
+void showWarning(QWidget *parent, const QString &title, const QString &text)
+{
+    QMessageBox messageBox(QMessageBox::Warning, title, text,
+                           QMessageBox::Ok, parent);
+    messageBox.button(QMessageBox::Ok)->setText("Închide");
+    messageBox.exec();
+}
 
 class LineNumberArea : public QWidget
 {
@@ -51,11 +107,12 @@ private:
 class PseudocodHighlighter : public QSyntaxHighlighter
 {
 public:
-    explicit PseudocodHighlighter(QTextDocument *document)
+    explicit PseudocodHighlighter(QTextDocument *document,
+                                  const ColorTheme &theme)
         : QSyntaxHighlighter(document)
     {
         QTextCharFormat keywordFormat;
-        keywordFormat.setForeground(QColor("#c4a7e7"));
+        keywordFormat.setForeground(QColor(QString::fromLatin1(theme.keyword)));
         const QRegularExpression keywords(
             QStringLiteral("\\b(citeste|afiseaza|daca|cat_timp|pentru|executa|"
                            "continua|opreste|altfel|atunci|sfarsit_daca|"
@@ -63,12 +120,12 @@ public:
         rules.append({keywords, keywordFormat});
 
         QTextCharFormat numberFormat;
-        numberFormat.setForeground(QColor("#e5b567"));
+        numberFormat.setForeground(QColor(QString::fromLatin1(theme.number)));
         rules.append({QRegularExpression(QStringLiteral("\\b\\d+\\b")),
                       numberFormat});
 
         QTextCharFormat commentFormat;
-        commentFormat.setForeground(QColor("#84909b"));
+        commentFormat.setForeground(QColor(QString::fromLatin1(theme.comment)));
         commentFormat.setFontItalic(true);
         rules.append({QRegularExpression(QStringLiteral("//[^\\n]*")),
                       commentFormat});
@@ -137,6 +194,20 @@ CodeEditor::CodeEditor(QWidget *parent)
             this, &CodeEditor::updateBlockMatching);
 }
 
+void CodeEditor::setThemeColors(const QColor &newGutterBackground,
+                                const QColor &newGutterForeground,
+                                const QColor &newMatchBackground,
+                                const QColor &newMatchForeground)
+{
+    gutterBackground = newGutterBackground;
+    gutterForeground = newGutterForeground;
+    matchBackground = newMatchBackground;
+    matchForeground = newMatchForeground;
+    update();
+    lineNumberArea->update();
+    updateBlockMatching();
+}
+
 int CodeEditor::lineNumberAreaWidth() const
 {
     int digits = 1;
@@ -151,7 +222,7 @@ int CodeEditor::lineNumberAreaWidth() const
 void CodeEditor::paintLineNumberArea(QPaintEvent *event)
 {
     QPainter painter(lineNumberArea);
-    painter.fillRect(event->rect(), QColor("#1b2026"));
+    painter.fillRect(event->rect(), gutterBackground);
 
     QTextBlock block = firstVisibleBlock();
     int blockNumber = block.blockNumber();
@@ -160,7 +231,7 @@ void CodeEditor::paintLineNumberArea(QPaintEvent *event)
 
     while (block.isValid() && top <= event->rect().bottom()) {
         if (block.isVisible() && bottom >= event->rect().top()) {
-            painter.setPen(QColor("#7f8a96"));
+            painter.setPen(gutterForeground);
             painter.drawText(0, top, lineNumberArea->width() - 6,
                              fontMetrics().height(), Qt::AlignRight,
                              QString::number(blockNumber + 1));
@@ -384,8 +455,8 @@ void CodeEditor::updateBlockMatching()
     }
 
     QTextCharFormat matchFormat;
-    matchFormat.setBackground(QColor("#34435a"));
-    matchFormat.setForeground(QColor("#ffffff"));
+    matchFormat.setBackground(matchBackground);
+    matchFormat.setForeground(matchForeground);
     matchFormat.setFontWeight(QFont::DemiBold);
 
     auto addSelection = [this, &selections, &matchFormat](int position,
@@ -470,7 +541,7 @@ Notepad::Notepad(QWidget *parent)
     , ui(new Ui::Notepad)
 {
     ui->setupUi(this);
-    setWindowTitle("Pseudocod Editor");
+    setWindowTitle("Editor de pseudocod");
 
     QFont editorFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     editorFont.setPointSize(11);
@@ -479,28 +550,12 @@ Notepad::Notepad(QWidget *parent)
         4 * ui->codeEditor->fontMetrics().horizontalAdvance(' '));
     ui->programInput->setFont(editorFont);
     ui->output->setFont(editorFont);
-    new PseudocodHighlighter(ui->codeEditor->document());
-
-    setStyleSheet(
-        "QMainWindow, QWidget { background-color: #20252b; color: #e6edf3; }"
-        "QPushButton { background-color: #303943; border: 1px solid #46515d;"
-        " border-radius: 4px; padding: 6px 14px; }"
-        "QPushButton:hover { background-color: #3b4652; }"
-        "QPushButton:disabled { color: #7d8590; }"
-        "QPlainTextEdit { background-color: #15191e; color: #e6edf3;"
-        " border: 1px solid #39434e; border-radius: 4px; padding: 8px;"
-        " selection-background-color: #345d86; }"
-        "CodeEditor { border-left: none; }"
-        "QTabWidget::pane { border: 1px solid #39434e; border-radius: 4px; }"
-        "QTabBar::tab { background: #252c33; color: #aeb8c2;"
-        " padding: 7px 14px; border: 1px solid #39434e; }"
-        "QTabBar::tab:selected { background: #15191e; color: #e6edf3;"
-        " border-bottom-color: #15191e; }"
-        "QLabel { color: #9da7b3; font-weight: bold; }"
-        "QStatusBar { background-color: #20252b; }");
+    applyTheme(currentTheme);
 
     connect(ui->tutorialButton, &QPushButton::clicked,
             this, &Notepad::openTutorial);
+    connect(ui->themeButton, &QPushButton::clicked,
+            this, &Notepad::chooseTheme);
     ui->editorTabs->setTabsClosable(true);
     ui->editorTabs->tabBar()->setTabButton(
         ui->editorTabs->indexOf(ui->sourceTab), QTabBar::RightSide, nullptr);
@@ -552,15 +607,16 @@ Notepad::Notepad(QWidget *parent)
                         QString::fromUtf8(remainingError));
                 }
                 if (!interpreterErrorOutput.trimmed().isEmpty()) {
-                    QMessageBox::warning(
-                        this, "Program error",
+                    showWarning(
+                        this, "Eroare în program",
                         QString::fromUtf8(interpreterErrorOutput).trimmed());
                 }
             });
     connect(&interpreterProcess, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError error) {
                 if (error == QProcess::FailedToStart) {
-                    ui->output->appendPlainText("Could not start the interpreter.");
+                    ui->output->appendPlainText(
+                        "Nu s-a putut porni interpretorul.");
                     ui->stopButton->setEnabled(false);
                     ui->runButton->setEnabled(
                         ui->editorTabs->currentWidget() == ui->sourceTab);
@@ -573,16 +629,98 @@ Notepad::~Notepad()
     delete ui;
 }
 
+void Notepad::chooseTheme()
+{
+    QMenu menu(this);
+    for (int i = 0; i < static_cast<int>(colorThemes.size()); ++i) {
+        QAction *action =
+            menu.addAction(QString::fromUtf8(colorThemes[i].name));
+        action->setCheckable(true);
+        action->setChecked(i == currentTheme);
+        action->setData(i);
+    }
+
+    QAction *chosen = menu.exec(
+        ui->themeButton->mapToGlobal(QPoint(0, ui->themeButton->height())));
+    if (chosen != nullptr)
+        applyTheme(chosen->data().toInt());
+}
+
+void Notepad::applyTheme(int index)
+{
+    if (index < 0 || index >= static_cast<int>(colorThemes.size()))
+        return;
+
+    currentTheme = index;
+    const ColorTheme &theme = colorThemes[index];
+    auto color = [](const char *value) {
+        return QString::fromLatin1(value);
+    };
+
+    const QString style = QStringLiteral(
+        "QMainWindow, QWidget { background-color: %1; color: %2; }"
+        "QPushButton { background-color: %3; color: %2; border: 1px solid %5;"
+        " border-radius: 4px; padding: 6px 12px; }"
+        "QPushButton:hover { background-color: %9; }"
+        "QPushButton:disabled { color: %8; }"
+        "QPlainTextEdit { background-color: %4; color: %2; border: 1px solid %5;"
+        " border-radius: 4px; padding: 8px; selection-background-color: %6; }"
+        "CodeEditor { border-left: none; }"
+        "QTabWidget::pane { border: 1px solid %5; border-radius: 4px; }"
+        "QTabBar::tab { background: %7; color: %8; padding: 7px 14px;"
+        " border: 1px solid %5; }"
+        "QTabBar::tab:selected { background: %4; color: %2;"
+        " border-bottom-color: %4; }"
+        "QLabel { color: %8; font-weight: bold; }"
+        "QStatusBar { background-color: %1; }"
+        "QMenu { background-color: %3; color: %2; border: 1px solid %5; }"
+        "QMenu::item:selected { background-color: %6; }"
+        "QToolTip { background-color: %3; color: %2; border: 1px solid %5; }")
+        .arg(color(theme.window))
+        .arg(color(theme.text))
+        .arg(color(theme.surface))
+        .arg(color(theme.editor))
+        .arg(color(theme.border))
+        .arg(color(theme.selection))
+        .arg(color(theme.tab))
+        .arg(color(theme.muted))
+        .arg(color(theme.hover));
+    setStyleSheet(style);
+
+    ui->themeButton->setText(
+        QStringLiteral("Temă: %1").arg(QString::fromUtf8(theme.name)));
+    ui->codeEditor->setThemeColors(
+        QColor(QString::fromLatin1(theme.gutter)),
+        QColor(QString::fromLatin1(theme.gutterText)),
+        QColor(QString::fromLatin1(theme.match)),
+        QColor(QString::fromLatin1(theme.matchText)));
+
+    delete codeHighlighter;
+    codeHighlighter =
+        new PseudocodHighlighter(ui->codeEditor->document(), theme);
+}
+
 void Notepad::openTutorial()
 {
     if (tutorialEditor == nullptr) {
+        const QString path =
+            QStringLiteral("/home/pnt/projects/pseudocod_oficial/tutorial.txt");
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            showWarning(this, "Deschidere eșuată",
+                        "Nu s-a putut deschide fișierul ghidului.");
+            return;
+        }
+
         tutorialEditor = new QPlainTextEdit;
         QFont editorFont = ui->codeEditor->font();
         tutorialEditor->setFont(editorFont);
         tutorialEditor->setTabStopDistance(
             4 * tutorialEditor->fontMetrics().horizontalAdvance(' '));
-        tutorialEditor->setPlaceholderText("Write tutorial notes here...");
-        const int tabIndex = ui->editorTabs->addTab(tutorialEditor, "Tutorial");
+        tutorialEditor->setPlainText(QString::fromUtf8(file.readAll()));
+        tutorialEditor->document()->setModified(false);
+        tutorialFilePath = path;
+        const int tabIndex = ui->editorTabs->addTab(tutorialEditor, "Ghid");
         ui->editorTabs->setCurrentIndex(tabIndex);
     } else {
         ui->editorTabs->setCurrentWidget(tutorialEditor);
@@ -627,16 +765,27 @@ void Notepad::openFile()
     if (!confirmDiscardChanges())
         return;
 
-    const QString path = QFileDialog::getOpenFileName(
-        this, "Open pseudocod file", currentEditorFilePath(),
-        "Pseudocod files (*.pseudo *.txt);;All files (*)");
+    QFileDialog dialog(this, "Deschide fișier pseudocod",
+                       currentEditorFilePath());
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.setNameFilter("Fișiere pseudocod (*.pseudo *.txt);;Toate fișierele (*)");
+    dialog.setFileMode(QFileDialog::ExistingFile);
+    dialog.setAcceptMode(QFileDialog::AcceptOpen);
+    dialog.setLabelText(QFileDialog::LookIn, "Locație:");
+    dialog.setLabelText(QFileDialog::FileName, "Nume fișier:");
+    dialog.setLabelText(QFileDialog::FileType, "Tipul fișierului:");
+    dialog.setLabelText(QFileDialog::Accept, "Deschide");
+    dialog.setLabelText(QFileDialog::Reject, "Anulează");
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const QString path = dialog.selectedFiles().value(0);
     if (path.isEmpty())
         return;
 
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QMessageBox::warning(this, "Open file",
-                             "Could not open the selected file.");
+        showWarning(this, "Deschidere eșuată",
+                    "Nu s-a putut deschide fișierul ales.");
         return;
     }
 
@@ -644,7 +793,7 @@ void Notepad::openFile()
     editor->setPlainText(QString::fromUtf8(file.readAll()));
     currentEditorFilePath() = path;
     editor->document()->setModified(false);
-    setWindowTitle(QFileInfo(path).fileName() + " - Pseudocod Editor");
+    setWindowTitle(QFileInfo(path).fileName() + " - Editor de pseudocod");
 }
 
 void Notepad::saveFile()
@@ -657,31 +806,41 @@ bool Notepad::saveToFile()
     QString &filePath = currentEditorFilePath();
     QString path = filePath;
     if (path.isEmpty()) {
-        path = QFileDialog::getSaveFileName(
-            this, "Save pseudocod file", {},
-            "Pseudocod files (*.pseudo *.txt);;All files (*)");
+        QFileDialog dialog(this, "Salvează fișier pseudocod");
+        dialog.setOption(QFileDialog::DontUseNativeDialog);
+        dialog.setNameFilter(
+            "Fișiere pseudocod (*.pseudo *.txt);;Toate fișierele (*)");
+        dialog.setFileMode(QFileDialog::AnyFile);
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setLabelText(QFileDialog::LookIn, "Locație:");
+        dialog.setLabelText(QFileDialog::FileName, "Nume fișier:");
+        dialog.setLabelText(QFileDialog::FileType, "Tipul fișierului:");
+        dialog.setLabelText(QFileDialog::Accept, "Salvează");
+        dialog.setLabelText(QFileDialog::Reject, "Anulează");
+        if (dialog.exec() == QDialog::Accepted)
+            path = dialog.selectedFiles().value(0);
         if (path.isEmpty())
             return false;
     }
 
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::warning(this, "Save file",
-                             "Could not save the selected file.");
+        showWarning(this, "Salvare eșuată",
+                    "Nu s-a putut salva fișierul ales.");
         return false;
     }
 
     QPlainTextEdit *editor = currentEditor();
     const QByteArray source = editor->toPlainText().toUtf8();
     if (file.write(source) != source.size()) {
-        QMessageBox::warning(this, "Save file",
-                             "Could not write the selected file.");
+        showWarning(this, "Salvare eșuată",
+                    "Nu s-a putut scrie în fișierul ales.");
         return false;
     }
 
     filePath = path;
     editor->document()->setModified(false);
-    setWindowTitle(QFileInfo(path).fileName() + " - Pseudocod Editor");
+    setWindowTitle(QFileInfo(path).fileName() + " - Editor de pseudocod");
     return true;
 }
 
@@ -690,10 +849,16 @@ bool Notepad::confirmDiscardChanges()
     if (!currentEditor()->document()->isModified())
         return true;
 
-    const QMessageBox::StandardButton answer = QMessageBox::question(
-        this, "Unsaved changes",
-        "Save changes before continuing?",
-        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+    QMessageBox messageBox(
+        QMessageBox::Question, "Modificări nesalvate",
+        "Salvezi modificările înainte de a continua?",
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+    messageBox.button(QMessageBox::Save)->setText("Salvează");
+    messageBox.button(QMessageBox::Discard)->setText("Renunță la modificări");
+    messageBox.button(QMessageBox::Cancel)->setText("Anulează");
+    messageBox.exec();
+    const QMessageBox::StandardButton answer =
+        messageBox.standardButton(messageBox.clickedButton());
 
     if (answer == QMessageBox::Save)
         return saveToFile();
@@ -728,13 +893,15 @@ void Notepad::runCode()
     const QString sourcePath = QDir(runDirectory.path()).filePath("pseudocod.txt");
     QFile sourceFile(sourcePath);
     if (!sourceFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::warning(this, "Error", "Could not prepare the pseudocode file.");
+        showWarning(
+            this, "Eroare", "Nu s-a putut pregăti fișierul pseudocodului.");
         return;
     }
 
     const QByteArray source = ui->codeEditor->toPlainText().toUtf8();
     if (sourceFile.write(source) != source.size()) {
-        QMessageBox::warning(this, "Error", "Could not write the pseudocode file.");
+        showWarning(
+            this, "Eroare", "Nu s-a putut scrie fișierul pseudocodului.");
         return;
     }
     sourceFile.close();
@@ -753,7 +920,7 @@ void Notepad::runCode()
     interpreterProcess.start();
 
     if (!interpreterProcess.waitForStarted(5000)) {
-        ui->output->appendPlainText("Could not start the interpreter.");
+        ui->output->appendPlainText("Nu s-a putut porni interpretorul.");
         ui->stopButton->setEnabled(false);
         ui->runButton->setEnabled(true);
         return;
@@ -775,6 +942,6 @@ void Notepad::stopCode()
         return;
 
     ui->stopButton->setEnabled(false);
-    ui->output->appendPlainText("Execution stopped.");
+    ui->output->appendPlainText("Execuția a fost oprită.");
     interpreterProcess.kill();
 }

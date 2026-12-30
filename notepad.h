@@ -3,6 +3,7 @@
 
 #include <QMainWindow>
 #include <QPlainTextEdit>
+#include <QColor>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QString>
@@ -13,6 +14,7 @@ class QCloseEvent;
 class QKeyEvent;
 class QPaintEvent;
 class QResizeEvent;
+class QSyntaxHighlighter;
 class QWidget;
 
 class CodeEditor : public QPlainTextEdit
@@ -22,6 +24,10 @@ public:
     int lineNumberAreaWidth() const;
     void paintLineNumberArea(QPaintEvent *event);
     void formatCode();
+    void setThemeColors(const QColor &gutterBackground,
+                        const QColor &gutterForeground,
+                        const QColor &matchBackground,
+                        const QColor &matchForeground);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -29,6 +35,10 @@ protected:
 private:
     QWidget *lineNumberArea;
     QCompleter *completer;
+    QColor gutterBackground = QColor("#1b2026");
+    QColor gutterForeground = QColor("#7f8a96");
+    QColor matchBackground = QColor("#34435a");
+    QColor matchForeground = QColor("#ffffff");
 
     QString textUnderCursor() const;
     void insertCompletion(const QString &completion);
@@ -62,8 +72,10 @@ private slots:
     void openTutorial();
     void closeTab(int index);
     void stopCode();
+    void chooseTheme();
 
 private:
+    void applyTheme(int index);
     bool saveToFile();
     bool confirmDiscardChanges();
     QPlainTextEdit *currentEditor() const;
@@ -76,6 +88,8 @@ private:
     QString sourceFilePath;
     QString tutorialFilePath;
     QPlainTextEdit *tutorialEditor = nullptr;
+    QSyntaxHighlighter *codeHighlighter = nullptr;
+    int currentTheme = 1;
 
 };
 #endif // NOTEPAD_H
